@@ -1,12 +1,34 @@
 name: Build PDF Reader
 on: [push, workflow_dispatch]
+permissions:
+  contents: write
+concurrency: build-pdf-reader
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Unzip project
-        run: unzip -q PdfViewer.zip -d project
+        with: { fetch-depth: 0 }
+      - name: Unzip the newest app zip and remove old ones
+        run: |
+          shopt -s nullglob
+          apps=()
+          for f in *.zip; do
+            if unzip -Z1 "$f" | grep -qx settings.gradle; then
+              apps+=("$(git log -1 --format=%ct -- "$f") $f")
+            fi
+          done
+          [ ${#apps[@]} -gt 0 ] || { echo "No app zip found"; exit 1; }
+          newest=$(printf '%s\n' "${apps[@]}" | sort -k1,1n -k2V | tail -1 | cut -d' ' -f2-)
+          echo "Using $newest"
+          for a in "${apps[@]}"; do
+            old=${a#* }
+            [ "$old" = "$newest" ] || git rm -q -- "$old"
+          done
+          unzip -q "$newest" -d project
+          git config user.name github-actions
+          git config user.email github-actions@users.noreply.github.com
+          git diff --cached --quiet || { git commit -qm "Remove old zips"; git push -q; }
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
